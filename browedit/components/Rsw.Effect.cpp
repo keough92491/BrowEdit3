@@ -16,6 +16,7 @@
 #include <browedit/components/PortalRenderer.h>
 #include <browedit/components/FxRenderer.h>
 #include <browedit/components/EvilsPawRenderer.h>
+#include <browedit/components/RswEffectRenderer.h>
 #include <browedit/actions/AddComponentAction.h>
 #include <browedit/actions/RemoveComponentAction.h>
 #include <browedit/actions/LubChangeTextureAction.h>
@@ -25,10 +26,18 @@
 #include <iostream>
 #include <fstream>
 #include <ranges>
+#include <format>
 #include <json.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 
+
+RswEffect::~RswEffect()
+{
+	if (this->renderer) {
+		this->renderer->unregisterEffect(this);
+	}
+}
 
 void RswEffect::load(std::istream* is)
 {
@@ -91,6 +100,11 @@ void RswEffect::setEffectNode(BrowEdit* browEdit, Node* node)
 		safeAddComponent<EvilsPawEffect>(browEdit, node);
 		safeAddComponent<EvilsPawRenderer>(browEdit, node);
 		break;
+	default:
+		if (this->renderer == nullptr) {
+			browEdit->activeMapView->map->rootNode->getComponent<RswEffectRenderer>()->registerEffect(this);
+		}
+		break;
 	}
 
 	clearEffectNode(browEdit, node);
@@ -125,6 +139,20 @@ void RswEffect::clearEffectNode(BrowEdit* browEdit, Node* node)
 	if (id != RswEffect::EffectType::EvilsPaw) {
 		safeRemoveComponent<EvilsPawEffect>(browEdit, node);
 		safeRemoveComponent<EvilsPawRenderer>(browEdit, node);
+	}
+
+	switch (id) {
+	case RswEffect::EffectType::Emitter:
+	case RswEffect::EffectType::AnimatedEmitter:
+	case RswEffect::EffectType::WindEffect:
+	case RswEffect::EffectType::Ez2Str:
+	case RswEffect::EffectType::EvilsPaw:
+		break;
+	default:
+		if (this->renderer == nullptr) {
+			browEdit->activeMapView->map->rootNode->getComponent<RswEffectRenderer>()->registerEffect(this);
+		}
+		break;
 	}
 }
 
@@ -167,16 +195,9 @@ void RswEffect::buildImGuiMulti(BrowEdit* browEdit, const std::vector<Node*>& no
 	}
 	browEdit->activeMapView->map->endGroupAction(browEdit);
 
-
-	if (!rswEffects[0]->isLubEffect()) {
-		int id = rswEffects[0]->id;
-
-		if (previews.find(id) == previews.end())
-			previews[id] = util::ResourceManager<gl::Texture>::load("data\\texture\\effect\\" + std::to_string(id) + ".gif");
-		ImGui::Image((ImTextureID)(long long)previews[id]->getAnimatedTextureId(), ImVec2(200, 200));
-	}
-
-	util::DragFloatMulti<RswEffect>(browEdit, browEdit->activeMapView->map, rswEffects, "Loop", [](RswEffect* e) {return &e->loop; }, 0.01f, 0.0f, 100.0f);
+	util::DragFloatMulti<RswEffect>(browEdit, browEdit->activeMapView->map, rswEffects, "Loop", [](RswEffect* e) {return &e->loop; }, 1.0f, 1.0f, 1000.0f);
+	std::string str = std::format("Repeat after {:.3f}s (at 60 fps)", (int)rswEffects[0]->loop * 16 / 1000.0f);
+	ImGui::Text(str.c_str());
 	util::DragFloatMulti<RswEffect>(browEdit, browEdit->activeMapView->map, rswEffects, "Param 1", [](RswEffect* e) {return &e->param1; }, 0.01f, 0.0f, 100.0f);
 	util::DragFloatMulti<RswEffect>(browEdit, browEdit->activeMapView->map, rswEffects, "Param 2", [](RswEffect* e) {return &e->param2; }, 0.01f, 0.0f, 100.0f);
 	util::DragFloatMulti<RswEffect>(browEdit, browEdit->activeMapView->map, rswEffects, "Param 3", [](RswEffect* e) {return &e->param3; }, 0.01f, 0.0f, 100.0f);
@@ -612,6 +633,10 @@ void collectEffectAssets(int id, std::vector<std::pair<std::string, std::string>
 
 void attachEffectPreview(Node* node)
 {
+	// The official renderer (data\RagEffects.dll) draws these effects like the client does; the fork's own previews
+	// are only a fallback for when it can't load, so effects are never drawn twice.
+	if (RagEffects::getInstance()->IsLoaded())
+		return;
 	auto& table = effectTable();
 	auto e = node->getComponent<RswEffect>();
 	if (!e || node->getComponent<StrEffect>() || node->getComponent<SprEffect>() || node->getComponent<PortalEffect>() || node->getComponent<FxEffect>() || node->getComponent<LubEffect>() || node->getComponent<LubWindEffect>() || node->getComponent<EvilsPawEffect>())

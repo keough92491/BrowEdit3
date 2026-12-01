@@ -13,6 +13,7 @@
 #include "LubWindRenderer.h"
 #include "StrRenderer.h"
 #include "WaterRenderer.h"
+#include "RswEffectRenderer.h"
 
 #include <imgui.h>
 #include <misc/cpp/imgui_stdlib.h>
@@ -156,6 +157,7 @@ void Rsw::load(const std::string& fileName, Map* map, BrowEdit* browEdit, bool l
 
 		node->addComponent(new Gat(path + gatFile));
 		node->addComponent(new GatRenderer(browEdit->gatTexture));
+		node->addComponent(new RswEffectRenderer());
 	}
 
 
@@ -253,6 +255,7 @@ void Rsw::load(const std::string& fileName, Map* map, BrowEdit* browEdit, bool l
 		for (const json& l : extraProperties["light"])
 			lightLookup[l["id"]] = l;
 
+	auto rswEffectRenderer = node->getComponent<RswEffectRenderer>();
 	std::unordered_map<int, int> effectIndex;
 
 	for (int i = 0; i < objectCount; i++)
@@ -277,8 +280,12 @@ void Rsw::load(const std::string& fileName, Map* map, BrowEdit* browEdit, bool l
 		auto rswEffect = object->getComponent<RswEffect>();
 		if (rswEffect)
 		{
-			if (rswEffect->isLubEffect())
+			if (rswEffect->isLubEffect()) {
 				rswEffect->setEffectNode(nullptr, object);
+			}
+			else if (rswEffectRenderer) {
+				rswEffectRenderer->registerEffect(rswEffect);
+			}
 
 			switch (rswEffect->id) {
 			case RswEffect::EffectType::Emitter:
