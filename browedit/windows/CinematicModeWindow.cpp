@@ -1632,6 +1632,10 @@ namespace videoexport
 		std::string outFile, encoderUsed, message;
 		bool openWhenDone = true;
 		size_t frameBytes = 0;
+		std::atomic<int> framesWritten{ 0 };
+		int framesPushed = 0;
+		std::string cmdLine;
+		std::chrono::steady_clock::time_point flushStart;
 	};
 	Recorder rec;
 
@@ -1697,6 +1701,8 @@ namespace videoexport
 		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.W) + "x" + std::to_string(rec.H)
 			+ " -framerate " + std::to_string(rec.fps) + " -i - " + encoderArgs(enc, s.quality, mp4like) + (mp4like ? " -movflags +faststart" : "") + " " + quoteArg(rec.outFile);
 
+		rec.cmdLine = cmd;
+		rec.framesWritten = 0; rec.framesPushed = 0;
 		SECURITY_ATTRIBUTES sa = { sizeof(SECURITY_ATTRIBUTES) };
 		sa.bInheritHandle = TRUE;
 		HANDLE inR = nullptr, inW = nullptr, outR = nullptr, outW = nullptr;
@@ -1734,13 +1740,15 @@ namespace videoexport
 			while (true)
 			{
 				std::vector<char> f;
+				bool finished = false;
 				{
 					std::lock_guard<std::mutex> l(rec.qMutex);
 					if (!rec.queue.empty()) { f = std::move(rec.queue.front()); rec.queue.pop_front(); }
+					else finished = rec.writerFinish.load();		// checked under the lock: the last frame is queued before the flag is set
 				}
 				if (f.empty())
 				{
-					if (rec.writerFinish.load()) break;
+					if (finished) break;
 					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 					continue;
 				}
@@ -1756,6 +1764,7 @@ namespace videoexport
 					}
 					offset += written;
 				}
+				rec.framesWritten++;
 			}
 			rec.writerDone = true;
 		});
@@ -1788,6 +1797,7 @@ namespace videoexport
 			glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
 			std::lock_guard<std::mutex> l(rec.qMutex);
 			rec.queue.push_back(std::move(f));
+			rec.framesPushed++;
 		}
 		glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 	}
@@ -1853,6 +1863,7 @@ namespace videoexport
 			{
 				pushPbo((rec.frame - 1) % 2);		// the last frame
 				rec.writerFinish = true;
+				rec.flushStart = std::chrono::steady_clock::now();
 				rec.state = Recorder::State::Flushing;
 			}
 		}
@@ -1868,10 +1879,33 @@ namespace videoexport
 					std::string tail = logTail();
 					cleanupHandles();
 					restoreView(mv);
+					// check the finished file with ffmpeg itself: duration and a video stream must be there
+					std::string probe;
+					if (code == 0)
+						runProcess(ffmpegExe(be) + " -hide_banner -i " + quoteArg(rec.outFile), probe, 15000);
+					std::string problem;
 					if (code == 0)
 					{
+						HANDLE fh = CreateFileA(rec.outFile.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+						LARGE_INTEGER sz; sz.QuadPart = 0;
+						if (fh != INVALID_HANDLE_VALUE) { GetFileSizeEx(fh, &sz); CloseHandle(fh); }
+						if (fh == INVALID_HANDLE_VALUE || sz.QuadPart < 1000) problem = "The output file is missing or empty.";
+						else if (probe.find("Video:") == std::string::npos) problem = "The file was written but ffmpeg finds no video stream in it.";
+						else if (rec.framesWritten.load() < rec.totalFrames) problem = "Only " + std::to_string(rec.framesWritten.load()) + " of " + std::to_string(rec.totalFrames) + " frames reached ffmpeg.";
+					}
+					{
+						std::ofstream lg("video_export_log.txt");
+						if (lg.is_open())
+							lg << "command: " << rec.cmdLine << "\nexit code: " << code << "\nframes rendered: " << rec.frame << " pushed: " << rec.framesPushed << " written: " << rec.framesWritten.load() << " of " << rec.totalFrames
+							   << "\nproblem: " << problem << "\n\nffmpeg output:\n" << tail << "\n\nfile check:\n" << probe << "\n";
+					}
+					if (code == 0 && problem.empty())
+					{
 						rec.state = Recorder::State::Done;
-						rec.message = "Saved " + rec.outFile;
+						std::string dur;
+						auto dp = probe.find("Duration: ");
+						if (dp != std::string::npos) dur = " (" + probe.substr(dp + 10, 11) + ")";
+						rec.message = "Saved " + rec.outFile + dur;
 						if (rec.openWhenDone)
 						{
 							std::string c = "explorer.exe /select," + quoteArg(rec.outFile);
@@ -1880,10 +1914,15 @@ namespace videoexport
 							if (CreateProcessA(nullptr, c.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
 						}
 					}
+					else if (code == 0)
+					{
+						rec.state = Recorder::State::Failed;
+						rec.message = problem + "\nDetails were written to video_export_log.txt next to the editor.\n" + tail;
+					}
 					else
 					{
 						rec.state = Recorder::State::Failed;
-						rec.message = "ffmpeg failed (code " + std::to_string(code) + ").\n" + tail;
+						rec.message = "ffmpeg failed (code " + std::to_string(code) + ").\nDetails were written to video_export_log.txt next to the editor.\n" + tail;
 					}
 				}
 			}
@@ -1984,7 +2023,7 @@ namespace videoexport
 				double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - rec.startedAt).count();
 				double rate = elapsed > 0.1 ? rec.frame / elapsed : 0.0;
 				double eta = rate > 0.01 ? (rec.totalFrames - rec.frame) / rate : 0.0;
-				ImGui::Text("%s  -  %dx%d at %.0f fps  -  %s", rec.state == Recorder::State::Flushing ? "Finishing the file..." : "Recording", rec.W, rec.H, rec.fps, rec.encoderUsed.c_str());
+				ImGui::Text("%s  -  %dx%d at %.0f fps  -  %s", rec.state == Recorder::State::Flushing ? "Finishing the file (encoder is still working)..." : "Recording", rec.W, rec.H, rec.fps, rec.encoderUsed.c_str());
 				ImGui::ProgressBar(progress, ImVec2(420, 0));
 				ImGui::Text("Frame %d / %d   %.1f frames/s   about %d s left", rec.frame, rec.totalFrames, rate, (int)eta);
 				if (rec.state == Recorder::State::Recording && ImGui::Button("Cancel", ImVec2(120, 0)))
