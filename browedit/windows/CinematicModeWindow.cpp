@@ -1955,7 +1955,7 @@ namespace videoexport
 				util::videoClock = rec.clockBase + rec.frame / (double)rec.fps;
 				rec.lastVirtual = util::videoClock;		// effects, water and models animate with the video time
 				mv.render(be);
-				util::videoClock = -1.0;
+				// the animation clock stays on the last video frame until the recording is over, then continues from there (see restoreView)
 				// asynchronous readback: this frame goes into one buffer while the previous one is copied out of the other
 				int cur = rec.frame % 2;
 				glBindFramebuffer(GL_READ_FRAMEBUFFER, mv.fbo->fboId);
