@@ -1481,6 +1481,9 @@ namespace videoexport
 		float opacity = 100.0f;		// %
 		float fadeIn = 0.5f, fadeOut = 0.5f;		// seconds
 		float start = 0.0f, end = 0.0f;				// seconds in the video, end 0 = until the end
+		int motion = 0;				// 0 fixed, 1 glides around the edges of the video
+		float lap = 30.0f;			// seconds for one lap around the edges
+		bool reverse = false;		// glide counter-clockwise
 	};
 
 	struct Settings
@@ -1515,7 +1518,7 @@ namespace videoexport
 		j["openWhenDone"] = settings.openWhenDone; j["loops"] = settings.loops;
 		nlohmann::json ovs = nlohmann::json::array();
 		for (auto& o : settings.overlays)
-			ovs.push_back({ { "enabled", o.enabled }, { "file", o.file }, { "anchor", o.anchor }, { "margin", o.margin }, { "size", o.size }, { "opacity", o.opacity }, { "fadeIn", o.fadeIn }, { "fadeOut", o.fadeOut }, { "start", o.start }, { "end", o.end } });
+			ovs.push_back({ { "enabled", o.enabled }, { "file", o.file }, { "anchor", o.anchor }, { "margin", o.margin }, { "size", o.size }, { "opacity", o.opacity }, { "fadeIn", o.fadeIn }, { "fadeOut", o.fadeOut }, { "start", o.start }, { "end", o.end }, { "motion", o.motion }, { "lap", o.lap }, { "reverse", o.reverse } });
 		j["overlays"] = ovs;
 		j["musicFile"] = settings.musicFile; j["musicVolume"] = settings.musicVolume; j["musicFadeIn"] = settings.musicFadeIn; j["musicFadeOut"] = settings.musicFadeOut; j["musicStart"] = settings.musicStart;
 		std::ofstream out("video_export.json");
@@ -1542,7 +1545,7 @@ namespace videoexport
 				{
 					Overlay o;
 					o.enabled = jo.value("enabled", true); o.file = jo.value("file", std::string()); o.anchor = jo.value("anchor", 8); o.margin = jo.value("margin", 2.0f); o.size = jo.value("size", 15.0f);
-					o.opacity = jo.value("opacity", 100.0f); o.fadeIn = jo.value("fadeIn", 0.5f); o.fadeOut = jo.value("fadeOut", 0.5f); o.start = jo.value("start", 0.0f); o.end = jo.value("end", 0.0f);
+					o.opacity = jo.value("opacity", 100.0f); o.fadeIn = jo.value("fadeIn", 0.5f); o.fadeOut = jo.value("fadeOut", 0.5f); o.start = jo.value("start", 0.0f); o.end = jo.value("end", 0.0f); o.motion = jo.value("motion", 0); o.lap = jo.value("lap", 30.0f); o.reverse = jo.value("reverse", false);
 					settings.overlays.push_back(o);
 				}
 		}
@@ -1640,6 +1643,17 @@ namespace videoexport
 			std::string x = col == 0 ? std::to_string(m) : col == 1 ? "(main_w-overlay_w)/2" : "main_w-overlay_w-" + std::to_string(m);
 			std::string y = row == 0 ? std::to_string(m) : row == 1 ? "(main_h-overlay_h)/2" : "main_h-overlay_h-" + std::to_string(m);
 			std::string next = "b" + std::to_string(i + 1);
+			if (o.motion == 1)
+			{
+				// glide along the rectangle (inset by the margin) at a constant speed: top edge to the right, right edge down, bottom edge to the left, left edge up
+				const std::string M = std::to_string(m);
+				const std::string W = "(main_w-overlay_w-2*" + M + ")", H = "(main_h-overlay_h-2*" + M + ")";
+				const std::string P = "(2*(" + W + "+" + H + "))";
+				std::string run = "mod(t*" + P + "/" + fnum(std::max(1.0f, o.lap)) + "," + P + ")";
+				const std::string S = o.reverse ? "mod(" + P + "-" + run + "," + P + ")" : run;
+				x = "'if(lt(" + S + "," + W + ")," + M + "+" + S + ",if(lt(" + S + "," + W + "+" + H + ")," + M + "+" + W + ",if(lt(" + S + ",2*" + W + "+" + H + ")," + M + "+" + W + "-(" + S + "-" + W + "-" + H + ")," + M + ")))'";
+				y = "'if(lt(" + S + "," + W + ")," + M + ",if(lt(" + S + "," + W + "+" + H + ")," + M + "+(" + S + "-" + W + "),if(lt(" + S + ",2*" + W + "+" + H + ")," + M + "+" + H + "," + M + "+" + H + "-(" + S + "-2*" + W + "-" + H + "))))'";
+			}
 			g += ";[" + cur + "][" + name + "]overlay=x=" + x + ":y=" + y + ":format=auto[" + next + "]";
 			cur = next;
 		}
@@ -2129,7 +2143,18 @@ namespace videoexport
 							if (!path.empty()) o.file = path;
 						}
 						ImGui::SetNextItemWidth(260);
+						ImGui::Combo("Movement", &o.motion, "Fixed position\0" "Glide around the edges\0");
+						if (o.motion == 1)
+						{
+							ImGui::SetNextItemWidth(260);
+							ImGui::SliderFloat("Seconds per lap", &o.lap, 4.0f, 120.0f, "%.0f");
+							if (ImGui::IsItemHovered()) ImGui::SetTooltip("Slow and steady: it travels along the top, right, bottom and left edges.\nHigher = slower.");
+							ImGui::Checkbox("Counter-clockwise", &o.reverse);
+						}
+						ImGui::BeginDisabled(o.motion == 1);
+						ImGui::SetNextItemWidth(260);
 						ImGui::Combo("Position", &o.anchor, "Top left\0" "Top\0" "Top right\0" "Left\0" "Centre\0" "Right\0" "Bottom left\0" "Bottom\0" "Bottom right\0");
+						ImGui::EndDisabled();
 						ImGui::SetNextItemWidth(260);
 						ImGui::SliderFloat("Size (% of width)", &o.size, 2.0f, 100.0f, "%.0f");
 						ImGui::SetNextItemWidth(260);
