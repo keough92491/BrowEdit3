@@ -25,6 +25,7 @@
 #include <browedit/math/HermiteCurve.h>
 #include <browedit/math/Ray.h>
 #include <browedit/CinematicDraw.h>
+#include <browedit/util/Clock.h>
 #include <browedit/util/Util.h>
 #include <json.hpp>
 
@@ -1472,6 +1473,7 @@ namespace videoexport
 	struct Settings
 	{
 		int encoder = 0;			// 0 auto, 1 x264, 2 x265, 3 nvenc, 4 qsv, 5 amf
+		int supersample = 0;		// 0 off, 1 = 2x (rendered at twice the size and scaled down: smooth edges, slower)
 		int quality = 1;			// 0 draft, 1 good, 2 high
 		int resPreset = 1;			// 0 720p, 1 1080p, 2 1440p, 3 4K, 4 custom
 		int resolution[2] = { 1920, 1080 };
@@ -1489,7 +1491,7 @@ namespace videoexport
 	void saveSettings()
 	{
 		nlohmann::json j;
-		j["encoder"] = settings.encoder; j["quality"] = settings.quality; j["resPreset"] = settings.resPreset;
+		j["encoder"] = settings.encoder; j["quality"] = settings.quality; j["supersample"] = settings.supersample; j["resPreset"] = settings.resPreset;
 		j["resolution"] = { settings.resolution[0], settings.resolution[1] };
 		j["fpsPreset"] = settings.fpsPreset; j["fps"] = settings.fps; j["file"] = settings.file;
 		j["openWhenDone"] = settings.openWhenDone; j["loops"] = settings.loops;
@@ -1504,7 +1506,7 @@ namespace videoexport
 			std::ifstream in("video_export.json");
 			if (!in.is_open()) return;
 			nlohmann::json j; in >> j;
-			settings.encoder = j.value("encoder", settings.encoder); settings.quality = j.value("quality", settings.quality);
+			settings.encoder = j.value("encoder", settings.encoder); settings.quality = j.value("quality", settings.quality); settings.supersample = j.value("supersample", settings.supersample);
 			settings.resPreset = j.value("resPreset", settings.resPreset);
 			if (j.contains("resolution")) { settings.resolution[0] = j["resolution"][0]; settings.resolution[1] = j["resolution"][1]; }
 			settings.fpsPreset = j.value("fpsPreset", settings.fpsPreset); settings.fps = j.value("fps", settings.fps);
@@ -1551,28 +1553,31 @@ namespace videoexport
 	std::string encoderName(Enc e) { return e == Enc::X264 ? "libx264" : e == Enc::X265 ? "libx265" : e == Enc::Nvenc ? "h264_nvenc" : e == Enc::Qsv ? "h264_qsv" : "h264_amf"; }
 
 	// codec arguments and the pixel format conversion for each encoder and quality (0 draft, 1 good, 2 high)
-	std::string encoderArgs(Enc e, int q, bool mp4like)
+	std::string encoderArgs(Enc e, int q, bool mp4like, int outW, int outH)
 	{
 		q = glm::clamp(q, 0, 2);
-		static const char* x264Preset[] = { "ultrafast", "veryfast", "faster" };
-		static const int x264Crf[] = { 30, 23, 18 };
-		static const char* x265Preset[] = { "ultrafast", "veryfast", "fast" };
-		static const int x265Crf[] = { 32, 26, 21 };
-		static const char* nvPreset[] = { "p3", "p4", "p5" };
-		static const int nvCq[] = { 32, 26, 20 };
-		static const int qsvQ[] = { 30, 24, 19 };
+		static const char* x264Preset[] = { "veryfast", "faster", "medium" };
+		static const int x264Crf[] = { 25, 19, 15 };
+		static const char* x265Preset[] = { "veryfast", "fast", "medium" };
+		static const int x265Crf[] = { 28, 22, 18 };
+		static const char* nvPreset[] = { "p4", "p5", "p6" };
+		static const int nvCq[] = { 28, 21, 16 };
+		static const int qsvQ[] = { 27, 21, 16 };
 		static const char* amfQuality[] = { "speed", "balanced", "quality" };
-		static const int amfQp[] = { 30, 24, 19 };
+		static const int amfQp[] = { 27, 21, 16 };
+		// flip (OpenGL rows are bottom-up), scale to the output size (also the downscale when rendering at 2x), RGB -> video colours with the HD matrix
+		std::string vf = "-vf vflip,scale=" + std::to_string(outW) + ":" + std::to_string(outH) + ":flags=lanczos:out_color_matrix=bt709:out_range=tv,format=";
+		const std::string tags = " -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv";
 		std::string a;
 		switch (e)
 		{
-		case Enc::X264: a = "-vf vflip,format=yuv420p -c:v libx264 -preset " + std::string(x264Preset[q]) + " -crf " + std::to_string(x264Crf[q]); break;
-		case Enc::X265: a = "-vf vflip,format=yuv420p -c:v libx265 -preset " + std::string(x265Preset[q]) + " -crf " + std::to_string(x265Crf[q]) + (mp4like ? " -tag:v hvc1" : ""); break;
-		case Enc::Nvenc: a = "-vf vflip,format=yuv420p -c:v h264_nvenc -preset " + std::string(nvPreset[q]) + " -rc vbr -cq " + std::to_string(nvCq[q]) + " -b:v 0"; break;
-		case Enc::Qsv: a = "-vf vflip,format=nv12 -c:v h264_qsv -preset veryfast -global_quality " + std::to_string(qsvQ[q]); break;
-		case Enc::Amf: a = "-vf vflip,format=yuv420p -c:v h264_amf -quality " + std::string(amfQuality[q]) + " -rc cqp -qp_i " + std::to_string(amfQp[q]) + " -qp_p " + std::to_string(amfQp[q] + 2) + " -qp_b " + std::to_string(amfQp[q] + 2); break;
+		case Enc::X264: a = vf + "yuv420p -c:v libx264 -profile:v high -preset " + std::string(x264Preset[q]) + " -crf " + std::to_string(x264Crf[q]); break;
+		case Enc::X265: a = vf + "yuv420p -c:v libx265 -preset " + std::string(x265Preset[q]) + " -crf " + std::to_string(x265Crf[q]) + (mp4like ? " -tag:v hvc1" : ""); break;
+		case Enc::Nvenc: a = vf + "yuv420p -c:v h264_nvenc -profile:v high -preset " + std::string(nvPreset[q]) + " -rc vbr -cq " + std::to_string(nvCq[q]) + " -b:v 0"; break;
+		case Enc::Qsv: a = vf + "nv12 -c:v h264_qsv -preset veryfast -global_quality " + std::to_string(qsvQ[q]); break;
+		case Enc::Amf: a = vf + "yuv420p -c:v h264_amf -quality " + std::string(amfQuality[q]) + " -rc cqp -qp_i " + std::to_string(amfQp[q]) + " -qp_p " + std::to_string(amfQp[q] + 2) + " -qp_b " + std::to_string(amfQp[q] + 2); break;
 		}
-		return a;
+		return a + tags;
 	}
 
 	// what this ffmpeg build can actually encode (hardware encoders are tested with a tiny encode)
@@ -1604,7 +1609,7 @@ namespace videoexport
 				{
 					if (list.find(" " + encoderName(hw[i]) + " ") == std::string::npos) continue;
 					std::string out;
-					std::string cmd = exe + " -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=320x240:r=30:d=0.3 " + encoderArgs(hw[i], 1, true) + " -f null -";
+					std::string cmd = exe + " -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=320x240:r=30:d=0.3 " + encoderArgs(hw[i], 1, true, 320, 240) + " -f null -";
 					// the test source is not rgb, but the vf chain converts anyway
 					detected.has[2 + i] = runProcess(cmd, out, 15000) == 0;
 				}
@@ -1625,6 +1630,8 @@ namespace videoexport
 		std::mutex logMutex;
 		std::string log;
 		GLuint pbo[2] = { 0, 0 };
+		int RW = 0, RH = 0;		// size the frames are rendered at (twice W x H with supersampling)
+		int maxQueue = 6;
 		int W = 0, H = 0, frame = 0, totalFrames = 0, pending = 0;
 		float fps = 30, rangeStart = 0, span = 1;
 		float savedTime = 0; bool savedPlaying = false, savedPreview = false;
@@ -1652,6 +1659,7 @@ namespace videoexport
 
 	void restoreView(MapView& mv)
 	{
+		util::videoClock = -1.0;
 		timeSelected = rec.savedTime;
 		playing = rec.savedPlaying;
 		mv.cinematicPlay = rec.savedPreview;
@@ -1690,7 +1698,12 @@ namespace videoexport
 		float end = s.rangeEnd > rec.rangeStart ? glm::min(s.rangeEnd, rsw->cinematicLength) : rsw->cinematicLength;
 		rec.span = glm::max(0.05f, end - rec.rangeStart);
 		rec.totalFrames = glm::max(1, (int)std::ceil(rec.fps * rec.span * glm::max(1, s.loops)));
-		rec.frameBytes = (size_t)rec.W * rec.H * 3;
+		int ss = s.supersample > 0 ? 2 : 1;
+		GLint maxTex = 4096; glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTex);
+		if (rec.W * ss > glm::min(maxTex, 8192) || rec.H * ss > glm::min(maxTex, 8192)) ss = 1;		// too big to render at twice the size
+		rec.RW = rec.W * ss; rec.RH = rec.H * ss;
+		rec.frameBytes = (size_t)rec.RW * rec.RH * 3;
+		rec.maxQueue = (int)glm::clamp((size_t)(300ull * 1024 * 1024 / rec.frameBytes), (size_t)2, (size_t)6);
 		rec.outFile = s.file.empty() ? "video.mp4" : s.file;
 		rec.openWhenDone = s.openWhenDone;
 		std::string ext = rec.outFile.find_last_of('.') == std::string::npos ? "" : rec.outFile.substr(rec.outFile.find_last_of('.'));
@@ -1698,8 +1711,8 @@ namespace videoexport
 		if (ext.empty()) { rec.outFile += ".mp4"; ext = ".mp4"; }
 		bool mp4like = ext == ".mp4" || ext == ".mov" || ext == ".m4v";
 
-		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.W) + "x" + std::to_string(rec.H)
-			+ " -framerate " + std::to_string(rec.fps) + " -i - " + encoderArgs(enc, s.quality, mp4like) + (mp4like ? " -movflags +faststart" : "") + " " + quoteArg(rec.outFile);
+		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.RW) + "x" + std::to_string(rec.RH)
+			+ " -framerate " + std::to_string(rec.fps) + " -i - " + encoderArgs(enc, s.quality, mp4like, rec.W, rec.H) + (mp4like ? " -movflags +faststart" : "") + " " + quoteArg(rec.outFile);
 
 		rec.cmdLine = cmd;
 		rec.framesWritten = 0; rec.framesPushed = 0;
@@ -1837,22 +1850,26 @@ namespace videoexport
 			{
 				{
 					std::lock_guard<std::mutex> l(rec.qMutex);
-					if (rec.queue.size() >= 6) break;		// the encoder is behind, wait a moment
+					if ((int)rec.queue.size() >= rec.maxQueue) break;		// the encoder is behind, wait a moment
 				}
-				if (mv.fbo->getWidth() != rec.W || mv.fbo->getHeight() != rec.H)
-					mv.fbo->resize(rec.W, rec.H);
+				if (mv.fbo->getWidth() != rec.RW || mv.fbo->getHeight() != rec.RH)
+					mv.fbo->resize(rec.RW, rec.RH);
 				float t = rec.rangeStart + (float)std::fmod(rec.frame / rec.fps, rec.span);
 				timeSelected = t;
 				mv.cinematicPlay = true;
+				util::videoClock = rec.frame / (double)rec.fps;		// effects, water and models animate with the video time
 				mv.render(be);
+				util::videoClock = -1.0;
 				// asynchronous readback: this frame goes into one buffer while the previous one is copied out of the other
 				int cur = rec.frame % 2;
-				mv.fbo->use();
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, mv.fbo->fboId);
+				glReadBuffer(GL_COLOR_ATTACHMENT0);
 				glPixelStorei(GL_PACK_ALIGNMENT, 1);
 				glBindBuffer(GL_PIXEL_PACK_BUFFER, rec.pbo[cur]);
-				glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+				glReadPixels(0, 0, rec.RW, rec.RH, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
 				glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 				glPixelStorei(GL_PACK_ALIGNMENT, 4);
+				glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 				if (rec.frame > 0)
 					pushPbo((rec.frame - 1) % 2);
 				rec.frame++;
@@ -1950,6 +1967,8 @@ namespace videoexport
 			ImGui::SetNextItemWidth(300);
 			static const char* encNames[] = { "Automatic (hardware if available, otherwise H.264)", "H.264 (CPU, libx264)", "H.265 (CPU, libx265)", "H.264 NVIDIA (NVENC)", "H.264 Intel (QuickSync)", "H.264 AMD (AMF)" };
 			ImGui::Combo("Encoder", &s.encoder, encNames, 6);
+			ImGui::SetNextItemWidth(300);
+			ImGui::Combo("Anti-aliasing", &s.supersample, "Off\0" "2x (smooth edges, slower)\0");
 			ImGui::SetNextItemWidth(300);
 			ImGui::Combo("Quality", &s.quality, "Draft (fastest)\0Good\0High (bigger file)\0");
 			static const int resW[] = { 1280, 1920, 2560, 3840 }, resH[] = { 720, 1080, 1440, 2160 };

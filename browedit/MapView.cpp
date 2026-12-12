@@ -1,4 +1,5 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
+#include <browedit/util/Clock.h>
 #include <stb/stb_image_write.h>
 #include <filesystem>
 #include <browedit/sprite/SpriteSystem.h>
@@ -743,7 +744,7 @@ void MapView::render(BrowEdit* browEdit)
 	map->rootNode->getComponent<RswEffectRenderer>()->enabled = viewEffects;
 
 	nodeRenderContext.mapView = this;
-	nodeRenderContext.time = (float)glfwGetTime();
+	nodeRenderContext.time = (float)util::clockNow();
 	nodeRenderContext.fbo = fbo;
 	nodeRenderContext.outlineFbo = outlineFbo;
 	// the skybox is drawn first (no depth writes) so effects and models render over it, also in the sky area

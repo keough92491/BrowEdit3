@@ -51,6 +51,7 @@ void onDebug(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei len
 #endif
 {
     if (id == 131185 || // VIDEO memory
+        id == 131154 || // pixel transfer synchronized with rendering (video export readback)
         id == 131218 || // recompiled based on state
         false)
         return;

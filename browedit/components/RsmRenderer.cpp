@@ -1,3 +1,4 @@
+#include <browedit/util/Clock.h>
 #include "RsmRenderer.h"
 #include "Rsm.h"
 #include "Rsw.h"
@@ -285,7 +286,7 @@ void RsmRenderer::renderMeshSub(Rsm::Mesh* mesh, bool selectionPhase)
 				glm::vec3 centerOffset(0.5f, 0.5f, 0.0f);
 				float texRot = 0.0f;
 				float mult = this->rswModel != nullptr ? this->rswModel->animSpeed : 1.0f;
-				int tick = time < 0 ? (int)floor(glfwGetTime() * 1000 * mult) : (int)floor(time * 1000 * mult);
+				int tick = time < 0 ? (int)floor(util::clockNow() * 1000 * mult) : (int)floor(time * 1000 * mult);
 				texMat = glm::translate(texMat, centerOffset);
 
 				if (mesh->getTextureAnimation(it.texture, tick, texTranslate, texScale, texRot)) {
@@ -321,7 +322,7 @@ void RsmRenderer::renderMesh(Rsm::Mesh* mesh, const glm::mat4& matrix, bool sele
 			float mult = this->rswModel != nullptr ? this->rswModel->animSpeed : 1.0f;
 			
 			if(time < 0)
-				mesh->calcMatrix1((int)floor(glfwGetTime() * 1000 * mult));
+				mesh->calcMatrix1((int)floor(util::clockNow() * 1000 * mult));
 			else
 				mesh->calcMatrix1((int)floor(time * 1000 * mult));
 		}

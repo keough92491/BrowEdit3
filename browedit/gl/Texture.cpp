@@ -1,3 +1,4 @@
+#include <browedit/util/Clock.h>
 #include <Windows.h> //for warning
 #include <glad/gl.h>
 #include "Texture.h"
@@ -228,7 +229,7 @@ namespace gl
 		if (!tryLoaded)
 			reload();
 		if (loaded)
-			return ids[(int)(glfwGetTime() * 10) % frameCount];
+			return ids[(int)(util::clockNow() * 10) % frameCount];
 		else
 			return 0;
 	}
@@ -242,7 +243,7 @@ namespace gl
 			if (textureArray)
 				glBindTexture(GL_TEXTURE_2D_ARRAY, ids[0]);
 			else if (frameCount > 1)
-				glBindTexture(GL_TEXTURE_2D, ids[(int)(glfwGetTime() * 10) % frameCount]);
+				glBindTexture(GL_TEXTURE_2D, ids[(int)(util::clockNow() * 10) % frameCount]);
 			else
 				glBindTexture(GL_TEXTURE_2D, ids[0]);
 		}

@@ -1,3 +1,4 @@
+#include <browedit/util/Clock.h>
 #include "EvilsPawRenderer.h"
 #include <browedit/util/Util.h>
 #include <browedit/util/FileIO.h>
@@ -114,7 +115,7 @@ void EvilsPawRenderer::render(NodeRenderContext& context)
 	else
 		return;
 
-	float time = (float)glfwGetTime();
+	float time = (float)util::clockNow();
 
 	glVertexAttribPointer(0, 2, GL_FLOAT, false, sizeof(VertexP2T2), verts[0].data);
 	glVertexAttribPointer(1, 2, GL_FLOAT, false, sizeof(VertexP2T2), verts[0].data + 2);
