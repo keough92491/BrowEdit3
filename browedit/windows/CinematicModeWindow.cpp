@@ -2046,8 +2046,15 @@ namespace videoexport
 	void popups(BrowEdit* be, Rsw* rsw)
 	{
 		auto& s = settings;
-		if (ImGui::BeginPopupModal("RecordVideo", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 		{
+			// a fixed-size window that scrolls, so every option stays reachable on small screens; Record / Close stay at the bottom
+			auto vp = ImGui::GetMainViewport();
+			ImGui::SetNextWindowSize(ImVec2(glm::min(620.0f, vp->Size.x * 0.9f), glm::min(780.0f, vp->Size.y * 0.88f)), ImGuiCond_Appearing);
+			ImGui::SetNextWindowPos(ImVec2(vp->Pos.x + vp->Size.x * 0.5f, vp->Pos.y + vp->Size.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+		}
+		if (ImGui::BeginPopupModal("RecordVideo", nullptr, ImGuiWindowFlags_NoSavedSettings))
+		{
+			ImGui::BeginChild("##recordoptions", ImVec2(0, -(ImGui::GetFrameHeightWithSpacing() * 2.2f + 10.0f)), false);
 			if (!settingsLoaded) loadSettings();
 			startDetection(be);
 			int st = detected.state.load();
@@ -2102,7 +2109,7 @@ namespace videoexport
 				if (!path.empty()) s.file = path;
 			}
 			ImGui::Checkbox("Show the file in the explorer when done", &s.openWhenDone);
-			if (ImGui::CollapsingHeader("Image overlays (logo, watermark, title)"))
+			if (ImGui::CollapsingHeader("Image overlays (logo, watermark, title)", ImGuiTreeNodeFlags_DefaultOpen))
 			{
 				int removeIdx = -1;
 				for (size_t i = 0; i < s.overlays.size(); i++)
@@ -2153,7 +2160,7 @@ namespace videoexport
 				}
 				ImGui::TextDisabled("PNG with transparency works best. Times are seconds in the finished video.");
 			}
-			if (ImGui::CollapsingHeader("Background music"))
+			if (ImGui::CollapsingHeader("Background music", ImGuiTreeNodeFlags_DefaultOpen))
 			{
 				ImGui::SetNextItemWidth(260);
 				ImGui::InputText("Music file", &s.musicFile);
@@ -2178,6 +2185,7 @@ namespace videoexport
 			}
 			float seconds = (s.rangeEnd > s.rangeStart ? glm::min(s.rangeEnd, rsw->cinematicLength) - s.rangeStart : rsw->cinematicLength - s.rangeStart) * s.loops;
 			ImGui::TextDisabled("%d frames, %.1f s of video", (int)std::ceil(glm::max(0.0f, seconds) * s.fps), glm::max(0.0f, seconds));
+			ImGui::EndChild();
 			ImGui::Separator();
 			static std::string startError;
 			bool canRecord = st == 2 && detected.ffmpegFound;
