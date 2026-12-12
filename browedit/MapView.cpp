@@ -1,5 +1,6 @@
 #define IMGUI_DEFINE_MATH_OPERATORS
 #include <browedit/util/Clock.h>
+#include <browedit/ProceduralSky.h>
 #include <stb/stb_image_write.h>
 #include <filesystem>
 #include <browedit/sprite/SpriteSystem.h>
@@ -748,7 +749,14 @@ void MapView::render(BrowEdit* browEdit)
 	nodeRenderContext.fbo = fbo;
 	nodeRenderContext.outlineFbo = outlineFbo;
 	// the skybox is drawn first (no depth writes) so effects and models render over it, also in the sky area
-	if (skyTexture)
+	sky::load();
+	if (sky::settings().enabled)
+	{
+		glm::mat4 skyView = nodeRenderContext.viewMatrix;
+		skyView[3][0] = 0; skyView[3][1] = 0; skyView[3][2] = 0; skyView[3][3] = 1;
+		sky::draw(nodeRenderContext.projectionMatrix * skyView, (float)util::clockNow());
+	}
+	else if (skyTexture)
 	{
 		glDepthMask(GL_FALSE);
 		simpleShader->use();

@@ -27,6 +27,7 @@
 #include <browedit/math/Ray.h>
 #include <browedit/CinematicDraw.h>
 #include <browedit/util/Clock.h>
+#include <browedit/ProceduralSky.h>
 #include <browedit/util/Util.h>
 #include <json.hpp>
 
@@ -2339,6 +2340,12 @@ void BrowEdit::showCinematicModeWindow()
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("Preview animation in main viewport");
 	ImGui::SameLine();
+	static bool skyWindowOpen = false;
+	if (toolBarButton("Sky", ICON_VIEW_FOG_ON, "Sky: night, day, sunset, stars, clouds... with preview", ImVec4(1, 1, 1, 1)))
+		skyWindowOpen = !skyWindowOpen;
+	ImGui::SameLine();
+	if (skyWindowOpen)
+		sky::showWindow(&skyWindowOpen);
 	if (toolBarButton("Record", ICON_REC, "Record a video", ImVec4(1, 1, 1, 1)))
 	{
 		ImGui::OpenPopup("RecordVideo");
