@@ -13,6 +13,7 @@
 #include <misc/cpp/imgui_stdlib.h>
 #include <stb/stb_image_write.h>
 
+#include <filesystem>
 #include <set>
 #include <memory>
 #include <map>
@@ -1470,8 +1471,25 @@ namespace videoexport
 {
 	enum class Enc { X264, X265, Nvenc, Qsv, Amf };
 
+	struct Overlay
+	{
+		bool enabled = true;
+		std::string file;
+		int anchor = 8;				// 0..8: top-left, top, top-right, left, centre, right, bottom-left, bottom, bottom-right
+		float margin = 2.0f;		// % of the video width, from the edge
+		float size = 15.0f;			// % of the video width
+		float opacity = 100.0f;		// %
+		float fadeIn = 0.5f, fadeOut = 0.5f;		// seconds
+		float start = 0.0f, end = 0.0f;				// seconds in the video, end 0 = until the end
+	};
+
 	struct Settings
 	{
+		std::vector<Overlay> overlays;
+		std::string musicFile;
+		float musicVolume = 80.0f;		// %
+		float musicFadeIn = 1.0f, musicFadeOut = 2.0f;
+		float musicStart = 0.0f;		// seconds into the track
 		int encoder = 0;			// 0 auto, 1 x264, 2 x265, 3 nvenc, 4 qsv, 5 amf
 		int supersample = 0;		// 0 off, 1 = 2x (rendered at twice the size and scaled down: smooth edges, slower)
 		int quality = 1;			// 0 draft, 1 good, 2 high
@@ -1495,6 +1513,11 @@ namespace videoexport
 		j["resolution"] = { settings.resolution[0], settings.resolution[1] };
 		j["fpsPreset"] = settings.fpsPreset; j["fps"] = settings.fps; j["file"] = settings.file;
 		j["openWhenDone"] = settings.openWhenDone; j["loops"] = settings.loops;
+		nlohmann::json ovs = nlohmann::json::array();
+		for (auto& o : settings.overlays)
+			ovs.push_back({ { "enabled", o.enabled }, { "file", o.file }, { "anchor", o.anchor }, { "margin", o.margin }, { "size", o.size }, { "opacity", o.opacity }, { "fadeIn", o.fadeIn }, { "fadeOut", o.fadeOut }, { "start", o.start }, { "end", o.end } });
+		j["overlays"] = ovs;
+		j["musicFile"] = settings.musicFile; j["musicVolume"] = settings.musicVolume; j["musicFadeIn"] = settings.musicFadeIn; j["musicFadeOut"] = settings.musicFadeOut; j["musicStart"] = settings.musicStart;
 		std::ofstream out("video_export.json");
 		if (out.is_open()) out << j.dump(1);
 	}
@@ -1512,6 +1535,16 @@ namespace videoexport
 			settings.fpsPreset = j.value("fpsPreset", settings.fpsPreset); settings.fps = j.value("fps", settings.fps);
 			settings.file = j.value("file", settings.file); settings.openWhenDone = j.value("openWhenDone", settings.openWhenDone);
 			settings.loops = j.value("loops", settings.loops);
+			settings.musicFile = j.value("musicFile", settings.musicFile); settings.musicVolume = j.value("musicVolume", settings.musicVolume);
+			settings.musicFadeIn = j.value("musicFadeIn", settings.musicFadeIn); settings.musicFadeOut = j.value("musicFadeOut", settings.musicFadeOut); settings.musicStart = j.value("musicStart", settings.musicStart);
+			if (j.contains("overlays") && j["overlays"].is_array())
+				for (auto& jo : j["overlays"])
+				{
+					Overlay o;
+					o.enabled = jo.value("enabled", true); o.file = jo.value("file", std::string()); o.anchor = jo.value("anchor", 8); o.margin = jo.value("margin", 2.0f); o.size = jo.value("size", 15.0f);
+					o.opacity = jo.value("opacity", 100.0f); o.fadeIn = jo.value("fadeIn", 0.5f); o.fadeOut = jo.value("fadeOut", 0.5f); o.start = jo.value("start", 0.0f); o.end = jo.value("end", 0.0f);
+					settings.overlays.push_back(o);
+				}
 		}
 		catch (...) {}
 	}
@@ -1552,8 +1585,10 @@ namespace videoexport
 
 	std::string encoderName(Enc e) { return e == Enc::X264 ? "libx264" : e == Enc::X265 ? "libx265" : e == Enc::Nvenc ? "h264_nvenc" : e == Enc::Qsv ? "h264_qsv" : "h264_amf"; }
 
-	// codec arguments and the pixel format conversion for each encoder and quality (0 draft, 1 good, 2 high)
-	std::string encoderArgs(Enc e, int q, bool mp4like, int outW, int outH)
+	const char* pixFmt(Enc e) { return e == Enc::Qsv ? "nv12" : "yuv420p"; }
+
+	// codec arguments for each encoder and quality (0 draft, 1 good, 2 high), with the HD colour tags
+	std::string codecArgs(Enc e, int q, bool mp4like)
 	{
 		q = glm::clamp(q, 0, 2);
 		static const char* x264Preset[] = { "veryfast", "faster", "medium" };
@@ -1565,19 +1600,51 @@ namespace videoexport
 		static const int qsvQ[] = { 27, 21, 16 };
 		static const char* amfQuality[] = { "speed", "balanced", "quality" };
 		static const int amfQp[] = { 27, 21, 16 };
-		// flip (OpenGL rows are bottom-up), scale to the output size (also the downscale when rendering at 2x), RGB -> video colours with the HD matrix
-		std::string vf = "-vf vflip,scale=" + std::to_string(outW) + ":" + std::to_string(outH) + ":flags=lanczos:out_color_matrix=bt709:out_range=tv,format=";
 		const std::string tags = " -colorspace bt709 -color_primaries bt709 -color_trc bt709 -color_range tv";
 		std::string a;
 		switch (e)
 		{
-		case Enc::X264: a = vf + "yuv420p -c:v libx264 -profile:v high -preset " + std::string(x264Preset[q]) + " -crf " + std::to_string(x264Crf[q]); break;
-		case Enc::X265: a = vf + "yuv420p -c:v libx265 -preset " + std::string(x265Preset[q]) + " -crf " + std::to_string(x265Crf[q]) + (mp4like ? " -tag:v hvc1" : ""); break;
-		case Enc::Nvenc: a = vf + "yuv420p -c:v h264_nvenc -profile:v high -preset " + std::string(nvPreset[q]) + " -rc vbr -cq " + std::to_string(nvCq[q]) + " -b:v 0"; break;
-		case Enc::Qsv: a = vf + "nv12 -c:v h264_qsv -preset veryfast -global_quality " + std::to_string(qsvQ[q]); break;
-		case Enc::Amf: a = vf + "yuv420p -c:v h264_amf -quality " + std::string(amfQuality[q]) + " -rc cqp -qp_i " + std::to_string(amfQp[q]) + " -qp_p " + std::to_string(amfQp[q] + 2) + " -qp_b " + std::to_string(amfQp[q] + 2); break;
+		case Enc::X264: a = "-c:v libx264 -profile:v high -preset " + std::string(x264Preset[q]) + " -crf " + std::to_string(x264Crf[q]); break;
+		case Enc::X265: a = "-c:v libx265 -preset " + std::string(x265Preset[q]) + " -crf " + std::to_string(x265Crf[q]) + (mp4like ? " -tag:v hvc1" : ""); break;
+		case Enc::Nvenc: a = "-c:v h264_nvenc -profile:v high -preset " + std::string(nvPreset[q]) + " -rc vbr -cq " + std::to_string(nvCq[q]) + " -b:v 0"; break;
+		case Enc::Qsv: a = "-c:v h264_qsv -preset veryfast -global_quality " + std::to_string(qsvQ[q]); break;
+		case Enc::Amf: a = "-c:v h264_amf -quality " + std::string(amfQuality[q]) + " -rc cqp -qp_i " + std::to_string(amfQp[q]) + " -qp_p " + std::to_string(amfQp[q] + 2) + " -qp_b " + std::to_string(amfQp[q] + 2); break;
 		}
 		return a + tags;
+	}
+
+	std::string fnum(float v) { char b[32]; snprintf(b, sizeof(b), "%.3f", v); return b; }
+
+	// the picture part: flip, scale to the output size, image overlays (size, opacity, fades), then RGB -> video colours with the HD matrix.
+	// Inputs: 0 = raw frames, 1..n = the overlay images.
+	std::string filterGraph(Enc e, int outW, int outH, float duration, const std::vector<Overlay>& ov)
+	{
+		std::string g = "[0:v]vflip,scale=" + std::to_string(outW) + ":" + std::to_string(outH) + ":flags=lanczos[b0]";
+		std::string cur = "b0";
+		for (size_t i = 0; i < ov.size(); i++)
+		{
+			const auto& o = ov[i];
+			int pw = std::max(2, (int)std::lround(outW * o.size / 100.0f));
+			std::string f = "[" + std::to_string(i + 1) + ":v]format=rgba,scale=" + std::to_string(pw) + ":-1";
+			float end = o.end > o.start ? std::min(o.end, duration) : duration;
+			if (o.start > 0.0f || o.fadeIn > 0.0f)
+				f += ",fade=t=in:st=" + fnum(o.start) + ":d=" + fnum(std::max(0.001f, o.fadeIn)) + ":alpha=1";
+			if (end < duration - 0.001f || o.fadeOut > 0.0f)
+				f += ",fade=t=out:st=" + fnum(std::max(0.0f, end - o.fadeOut)) + ":d=" + fnum(std::max(0.001f, o.fadeOut)) + ":alpha=1";
+			if (o.opacity < 99.99f)
+				f += ",colorchannelmixer=aa=" + fnum(glm::clamp(o.opacity, 0.0f, 100.0f) / 100.0f);
+			std::string name = "o" + std::to_string(i + 1);
+			g += ";" + f + "[" + name + "]";
+			int m = (int)std::lround(outW * o.margin / 100.0f);
+			int col = o.anchor % 3, row = o.anchor / 3;
+			std::string x = col == 0 ? std::to_string(m) : col == 1 ? "(main_w-overlay_w)/2" : "main_w-overlay_w-" + std::to_string(m);
+			std::string y = row == 0 ? std::to_string(m) : row == 1 ? "(main_h-overlay_h)/2" : "main_h-overlay_h-" + std::to_string(m);
+			std::string next = "b" + std::to_string(i + 1);
+			g += ";[" + cur + "][" + name + "]overlay=x=" + x + ":y=" + y + ":format=auto[" + next + "]";
+			cur = next;
+		}
+		g += ";[" + cur + "]scale=out_color_matrix=bt709:out_range=tv,format=" + pixFmt(e) + "[v]";
+		return g;
 	}
 
 	// what this ffmpeg build can actually encode (hardware encoders are tested with a tiny encode)
@@ -1609,7 +1676,7 @@ namespace videoexport
 				{
 					if (list.find(" " + encoderName(hw[i]) + " ") == std::string::npos) continue;
 					std::string out;
-					std::string cmd = exe + " -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=320x240:r=30:d=0.3 " + encoderArgs(hw[i], 1, true, 320, 240) + " -f null -";
+					std::string cmd = exe + " -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=320x240:r=30:d=0.3 " + "-vf format=" + std::string(pixFmt(hw[i])) + " " + codecArgs(hw[i], 1, true) + " -f null -";
 					// the test source is not rgb, but the vf chain converts anyway
 					detected.has[2 + i] = runProcess(cmd, out, 15000) == 0;
 				}
@@ -1711,8 +1778,33 @@ namespace videoexport
 		if (ext.empty()) { rec.outFile += ".mp4"; ext = ".mp4"; }
 		bool mp4like = ext == ".mp4" || ext == ".mov" || ext == ".m4v";
 
-		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.RW) + "x" + std::to_string(rec.RH)
-			+ " -framerate " + std::to_string(rec.fps) + " -i - " + encoderArgs(enc, s.quality, mp4like, rec.W, rec.H) + (mp4like ? " -movflags +faststart" : "") + " " + quoteArg(rec.outFile);
+		// overlays and music: only the ones with an existing file
+		std::vector<Overlay> ovs;
+		for (auto& o : s.overlays)
+		{
+			if (!o.enabled || o.file.empty()) continue;
+			if (!std::filesystem::exists(o.file)) { error = "Overlay image not found: " + o.file; return false; }
+			ovs.push_back(o);
+		}
+		bool music = !s.musicFile.empty();
+		if (music && !std::filesystem::exists(s.musicFile)) { error = "Music file not found: " + s.musicFile; return false; }
+		float duration = rec.totalFrames / rec.fps;
+		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -thread_queue_size 64 -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.RW) + "x" + std::to_string(rec.RH)
+			+ " -framerate " + std::to_string(rec.fps) + " -i -";
+		for (auto& o : ovs)
+			cmd += " -loop 1 -framerate " + std::to_string(rec.fps) + " -t " + fnum(duration) + " -i " + quoteArg(o.file);
+		std::string graph = filterGraph(enc, rec.W, rec.H, duration, ovs);
+		if (music)
+		{
+			// the track loops when it is shorter than the video, and is cut to the video length
+			cmd += " -stream_loop -1 -ss " + fnum(s.musicStart) + " -t " + fnum(duration) + " -i " + quoteArg(s.musicFile);
+			std::string af = "[" + std::to_string(ovs.size() + 1) + ":a]volume=" + fnum(glm::max(0.0f, s.musicVolume) / 100.0f);
+			if (s.musicFadeIn > 0.0f) af += ",afade=t=in:st=0:d=" + fnum(s.musicFadeIn);
+			if (s.musicFadeOut > 0.0f) af += ",afade=t=out:st=" + fnum(glm::max(0.0f, duration - s.musicFadeOut)) + ":d=" + fnum(s.musicFadeOut);
+			graph += ";" + af + "[a]";
+		}
+		cmd += " -filter_complex " + quoteArg(graph) + " -map \"[v]\"" + (music ? " -map \"[a]\" -c:a aac -b:a 192k -t " + fnum(duration) : "")
+			+ " " + codecArgs(enc, s.quality, mp4like) + (mp4like ? " -movflags +faststart" : "") + " " + quoteArg(rec.outFile);
 
 		rec.cmdLine = cmd;
 		rec.framesWritten = 0; rec.framesPushed = 0;
@@ -2006,6 +2098,80 @@ namespace videoexport
 				if (!path.empty()) s.file = path;
 			}
 			ImGui::Checkbox("Show the file in the explorer when done", &s.openWhenDone);
+			if (ImGui::CollapsingHeader("Image overlays (logo, watermark, title)"))
+			{
+				int removeIdx = -1;
+				for (size_t i = 0; i < s.overlays.size(); i++)
+				{
+					auto& o = s.overlays[i];
+					ImGui::PushID((int)i);
+					std::string title = "Image " + std::to_string(i + 1) + (o.file.empty() ? "" : "  -  " + std::filesystem::path(o.file).filename().string());
+					if (ImGui::TreeNodeEx(title.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+					{
+						ImGui::Checkbox("Use", &o.enabled);
+						ImGui::SetNextItemWidth(260);
+						ImGui::InputText("File##img", &o.file);
+						ImGui::SameLine();
+						if (ImGui::Button("Browse##img"))
+						{
+							auto path = util::SelectFileDialog(o.file, "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp\0All\0*.*\0");
+							if (!path.empty()) o.file = path;
+						}
+						ImGui::SetNextItemWidth(260);
+						ImGui::Combo("Position", &o.anchor, "Top left\0" "Top\0" "Top right\0" "Left\0" "Centre\0" "Right\0" "Bottom left\0" "Bottom\0" "Bottom right\0");
+						ImGui::SetNextItemWidth(260);
+						ImGui::SliderFloat("Size (% of width)", &o.size, 2.0f, 100.0f, "%.0f");
+						ImGui::SetNextItemWidth(260);
+						ImGui::SliderFloat("Opacity (%)", &o.opacity, 0.0f, 100.0f, "%.0f");
+						ImGui::SetNextItemWidth(260);
+						ImGui::SliderFloat("Margin (% of width)", &o.margin, 0.0f, 20.0f, "%.1f");
+						ImGui::SetNextItemWidth(120);
+						ImGui::DragFloat("Fade in (s)", &o.fadeIn, 0.05f, 0.0f, 30.0f);
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(120);
+						ImGui::DragFloat("Fade out (s)", &o.fadeOut, 0.05f, 0.0f, 30.0f);
+						ImGui::SetNextItemWidth(120);
+						ImGui::DragFloat("Shown from (s)", &o.start, 0.1f, 0.0f, 3600.0f);
+						ImGui::SameLine();
+						ImGui::SetNextItemWidth(120);
+						ImGui::DragFloat("until (s, 0 = end)", &o.end, 0.1f, 0.0f, 3600.0f);
+						if (ImGui::Button("Remove this image")) removeIdx = (int)i;
+						ImGui::TreePop();
+					}
+					ImGui::PopID();
+				}
+				if (removeIdx >= 0) s.overlays.erase(s.overlays.begin() + removeIdx);
+				if (ImGui::Button("Add image"))
+				{
+					Overlay o;
+					auto path = util::SelectFileDialog("", "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp\0All\0*.*\0");
+					if (!path.empty()) { o.file = path; s.overlays.push_back(o); }
+				}
+				ImGui::TextDisabled("PNG with transparency works best. Times are seconds in the finished video.");
+			}
+			if (ImGui::CollapsingHeader("Background music"))
+			{
+				ImGui::SetNextItemWidth(260);
+				ImGui::InputText("Music file", &s.musicFile);
+				ImGui::SameLine();
+				if (ImGui::Button("Browse##music"))
+				{
+					auto path = util::SelectFileDialog(s.musicFile, "Audio\0*.mp3;*.wav;*.ogg;*.flac;*.m4a;*.aac\0All\0*.*\0");
+					if (!path.empty()) s.musicFile = path;
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Clear##music")) s.musicFile.clear();
+				ImGui::SetNextItemWidth(260);
+				ImGui::SliderFloat("Volume (%)", &s.musicVolume, 0.0f, 200.0f, "%.0f");
+				ImGui::SetNextItemWidth(120);
+				ImGui::DragFloat("Fade in (s)##music", &s.musicFadeIn, 0.05f, 0.0f, 60.0f);
+				ImGui::SameLine();
+				ImGui::SetNextItemWidth(120);
+				ImGui::DragFloat("Fade out (s)##music", &s.musicFadeOut, 0.05f, 0.0f, 60.0f);
+				ImGui::SetNextItemWidth(120);
+				ImGui::DragFloat("Start in the track (s)", &s.musicStart, 0.1f, 0.0f, 3600.0f);
+				ImGui::TextDisabled("The track loops if it is shorter than the video and is cut at the end.");
+			}
 			float seconds = (s.rangeEnd > s.rangeStart ? glm::min(s.rangeEnd, rsw->cinematicLength) - s.rangeStart : rsw->cinematicLength - s.rangeStart) * s.loops;
 			ImGui::TextDisabled("%d frames, %.1f s of video", (int)std::ceil(glm::max(0.0f, seconds) * s.fps), glm::max(0.0f, seconds));
 			ImGui::Separator();
