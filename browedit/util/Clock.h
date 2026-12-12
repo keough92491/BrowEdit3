@@ -6,5 +6,6 @@ extern "C" double glfwGetTime(void);	// from GLFW (declared here so this header 
 namespace util
 {
 	inline double videoClock = -1.0;
-	inline double clockNow() { return videoClock >= 0.0 ? videoClock : glfwGetTime(); }
+	inline double clockOffset = 0.0;		// keeps the clock continuous after a video export
+	inline double clockNow() { return videoClock >= 0.0 ? videoClock : glfwGetTime() + clockOffset; }
 }

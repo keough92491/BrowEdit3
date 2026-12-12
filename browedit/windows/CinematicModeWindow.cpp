@@ -1613,7 +1613,7 @@ namespace videoexport
 		return a + tags;
 	}
 
-	std::string fnum(float v) { char b[32]; snprintf(b, sizeof(b), "%.3f", v); return b; }
+	std::string fnum(float v) { return std::to_string(v); }
 
 	// the picture part: flip, scale to the output size, image overlays (size, opacity, fades), then RGB -> video colours with the HD matrix.
 	// Inputs: 0 = raw frames, 1..n = the overlay images.
@@ -1697,6 +1697,7 @@ namespace videoexport
 		std::mutex logMutex;
 		std::string log;
 		GLuint pbo[2] = { 0, 0 };
+		double clockBase = 0, lastVirtual = 0;
 		int RW = 0, RH = 0;		// size the frames are rendered at (twice W x H with supersampling)
 		int maxQueue = 6;
 		int W = 0, H = 0, frame = 0, totalFrames = 0, pending = 0;
@@ -1726,6 +1727,7 @@ namespace videoexport
 
 	void restoreView(MapView& mv)
 	{
+		util::clockOffset = rec.lastVirtual - glfwGetTime();		// the animation clock continues from where the video ended: no jump for effects
 		util::videoClock = -1.0;
 		timeSelected = rec.savedTime;
 		playing = rec.savedPlaying;
@@ -1885,6 +1887,7 @@ namespace videoexport
 		rec.savedTime = timeSelected; rec.savedPlaying = playing; rec.savedPreview = mv.cinematicPlay;
 		playing = false;
 		rec.frame = 0; rec.pending = 0;
+		rec.clockBase = util::clockNow(); rec.lastVirtual = rec.clockBase;
 		rec.encoderUsed = encoderName(enc);
 		rec.startedAt = std::chrono::steady_clock::now();
 		rec.state = Recorder::State::Recording;
@@ -1949,7 +1952,8 @@ namespace videoexport
 				float t = rec.rangeStart + (float)std::fmod(rec.frame / rec.fps, rec.span);
 				timeSelected = t;
 				mv.cinematicPlay = true;
-				util::videoClock = rec.frame / (double)rec.fps;		// effects, water and models animate with the video time
+				util::videoClock = rec.clockBase + rec.frame / (double)rec.fps;
+				rec.lastVirtual = util::videoClock;		// effects, water and models animate with the video time
 				mv.render(be);
 				util::videoClock = -1.0;
 				// asynchronous readback: this frame goes into one buffer while the previous one is copied out of the other
