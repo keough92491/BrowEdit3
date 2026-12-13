@@ -2340,6 +2340,33 @@ void BrowEdit::showCinematicModeWindow()
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("Preview animation in main viewport");
 	ImGui::SameLine();
+	if (ImGui::Button("Clear all"))
+		ImGui::OpenPopup("ClearKeyframes");
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("Delete every keyframe of the cinematic and start over (can be undone with Undo)");
+	ImGui::SameLine();
+	if (ImGui::BeginPopupModal("ClearKeyframes", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		int total = 0;
+		for (auto& tr : rsw->cinematicTracks) total += (int)tr.frames.size();
+		ImGui::Text("Delete all %d keyframes of this cinematic?", total);
+		ImGui::TextDisabled("You can bring them back with Undo.");
+		ImGui::Separator();
+		if (ImGui::Button("Delete all keyframes", ImVec2(180, 0)))
+		{
+			pushUndo(rsw);
+			for (auto& tr : rsw->cinematicTracks) tr.frames.clear();
+			multiSel.clear();
+			selectedKeyFrame = -1;
+			timeSelected = 0;
+			playing = false;
+			ImGui::CloseCurrentPopup();
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel", ImVec2(120, 0)))
+			ImGui::CloseCurrentPopup();
+		ImGui::EndPopup();
+	}
 	static bool skyWindowOpen = false;
 	if (toolBarButton("Sky", ICON_VIEW_FOG_ON, "Sky: night, day, sunset, stars, clouds... with preview", ImVec4(1, 1, 1, 1)))
 		skyWindowOpen = !skyWindowOpen;
