@@ -1801,6 +1801,15 @@ namespace videoexport
 		{
 			if (!o.enabled || o.file.empty()) continue;
 			if (!std::filesystem::exists(o.file)) { error = "Overlay image not found: " + o.file; return false; }
+			{
+				std::string probe;
+				runProcess(ffmpegExe(be) + " -hide_banner -i " + quoteArg(o.file), probe, 15000);
+				if (probe.find("Video:") == std::string::npos)
+				{
+					error = "The logo / overlay file is not an image: " + o.file + "\nPick a PNG, JPG, GIF or WebP picture.";
+					return false;
+				}
+			}
 			ovs.push_back(o);
 		}
 		bool music = !s.musicFile.empty();
