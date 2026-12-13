@@ -57,6 +57,8 @@ void MapView::postRenderCinematicMode(BrowEdit* browEdit)
 	ImGui::End();
 
 	std::vector<VertexP3T2N3> verts;
+	const bool hasPath = rsw->cinematicTracks.size() > 0 && rsw->cinematicTracks[0].frames.size() > 0;
+	if (hasPath)
 	for (float t = 0; t < 20; t += 0.05f)
 	{
 		auto beforePos = (Rsw::KeyFrameData<std::pair<glm::vec3, glm::vec3>>*)rsw->cinematicTracks[0].getBeforeFrame(t);
@@ -72,6 +74,7 @@ void MapView::postRenderCinematicMode(BrowEdit* browEdit)
 		verts.push_back(VertexP3T2N3(pos, glm::vec2(0), glm::vec3(1,1,1)));
 	}
 
+	if (hasPath)
 	{
 		auto beforePos = (Rsw::KeyFrameData<std::pair<glm::vec3, glm::vec3>>*)rsw->cinematicTracks[0].getBeforeFrame(timeSelected);
 		auto afterPos = (Rsw::KeyFrameData<std::pair<glm::vec3, glm::vec3>>*)rsw->cinematicTracks[0].getAfterFrame(timeSelected);

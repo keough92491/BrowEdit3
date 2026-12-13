@@ -489,7 +489,7 @@ void MapView::render(BrowEdit* browEdit)
 			nearPlane = 1.0f;
 		nodeRenderContext.projectionMatrix = glm::perspective(glm::radians(browEdit->config.fov), ratio, nearPlane, farPlane);
 	}
-	if (cinematicPlay && rsw->cinematicTracks.size() > 0)
+	if (cinematicPlay && rsw->cinematicTracks.size() > 1 && rsw->cinematicTracks[0].frames.size() > 0 && rsw->cinematicTracks[1].frames.size() > 0)
 	{
 		auto beforePos = (Rsw::KeyFrameData<std::pair<glm::vec3, glm::vec3>>*)rsw->cinematicTracks[0].getBeforeFrame(timeSelected);
 		auto afterPos = (Rsw::KeyFrameData<std::pair<glm::vec3, glm::vec3>>*)rsw->cinematicTracks[0].getAfterFrame(timeSelected);
