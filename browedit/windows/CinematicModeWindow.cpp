@@ -1805,6 +1805,17 @@ namespace videoexport
 		}
 		bool music = !s.musicFile.empty();
 		if (music && !std::filesystem::exists(s.musicFile)) { error = "Music file not found: " + s.musicFile; return false; }
+		if (music)
+		{
+			// make sure the file really has an audio track (otherwise ffmpeg dies with "matches no streams")
+			std::string probe;
+			runProcess(ffmpegExe(be) + " -hide_banner -i " + quoteArg(s.musicFile), probe, 15000);
+			if (probe.find("Audio:") == std::string::npos)
+			{
+				error = "The music file has no audio track ffmpeg can read: " + s.musicFile + "\nPick an audio file (mp3, wav, ogg, m4a, flac) or a video that has sound.";
+				return false;
+			}
+		}
 		float duration = rec.totalFrames / rec.fps;
 		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -thread_queue_size 64 -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.RW) + "x" + std::to_string(rec.RH)
 			+ " -framerate " + std::to_string(rec.fps) + " -i -";
