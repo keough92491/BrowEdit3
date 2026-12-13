@@ -1809,7 +1809,17 @@ namespace videoexport
 		std::string cmd = ffmpegExe(be) + " -y -hide_banner -loglevel warning -nostats -thread_queue_size 64 -f rawvideo -pix_fmt rgb24 -s " + std::to_string(rec.RW) + "x" + std::to_string(rec.RH)
 			+ " -framerate " + std::to_string(rec.fps) + " -i -";
 		for (auto& o : ovs)
-			cmd += " -loop 1 -framerate " + std::to_string(rec.fps) + " -t " + fnum(duration) + " -i " + quoteArg(o.file);
+			{
+				// "-loop" only exists for plain still-image files; gif / webp / apng and friends need "-stream_loop" instead
+				std::string ext = std::filesystem::path(o.file).extension().string();
+				for (auto& ch : ext) ch = (char)tolower((unsigned char)ch);
+				bool still = ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".tga" || ext == ".tif" || ext == ".tiff";
+				if (still)
+					cmd += " -loop 1 -framerate " + std::to_string(rec.fps);
+				else
+					cmd += " -stream_loop -1";
+				cmd += " -t " + fnum(duration) + " -i " + quoteArg(o.file);
+			}
 		std::string graph = filterGraph(enc, rec.W, rec.H, duration, ovs);
 		if (music)
 		{
